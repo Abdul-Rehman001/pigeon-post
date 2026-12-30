@@ -1,0 +1,88 @@
+{
+  "appName": "Pigeon Post",
+  "tagline": "Slow, warm mail for a small circle of friends.",
+  "privacyNotice": "Messages are not end-to-end encrypted. Whoever runs the database can read them — only share what you would write on a postcard.",
+  "carriers": [
+    {
+      "id": "superfast",
+      "name": "Superfast mail",
+      "shortName": "Superfast",
+      "travelSeconds": 10,
+      "minTravelSeconds": 2,
+      "maxTravelSeconds": 10,
+      "travelPresets": [2, 5, 10],
+      "maxChars": 280,
+      "description": "A tiny parcel zipped straight down the lane.",
+      "openingLabel": "A parcel pops open",
+      "sendPhrase": "Your parcel has zipped down the lane.",
+      "travelPhrase": "Zipping across the cobbles",
+      "arrivedPhrase": "A parcel thumped into your mailbox!",
+      "accentColor": "#B33A3A",
+      "spriteFrames": 4,
+      "travelFrames": 4,
+      "openDurationMs": 2200
+    },
+    {
+      "id": "letter",
+      "name": "Letter",
+      "shortName": "Letter",
+      "travelSeconds": 300,
+      "minTravelSeconds": 30,
+      "maxTravelSeconds": 300,
+      "travelPresets": [30, 60, 180, 300],
+      "maxChars": 2000,
+      "description": "Folded paper sealed in red wax, carried by the village postman.",
+      "openingLabel": "A wax seal breaks and the page unfolds",
+      "sendPhrase": "Sealed in wax and tucked into the postbag.",
+      "travelPhrase": "Riding the village cart",
+      "arrivedPhrase": "A wax-sealed letter rests in your box!",
+      "accentColor": "#8B5A3C",
+      "spriteFrames": 6,
+      "travelFrames": 4,
+      "openDurationMs": 2600
+    },
+    {
+      "id": "pigeon",
+      "name": "Pigeon",
+      "shortName": "Pigeon",
+      "travelSeconds": 1800,
+      "minTravelSeconds": 60,
+      "maxTravelSeconds": 1800,
+      "travelPresets": [60, 300, 900, 1800],
+      "maxChars": 140,
+      "description": "A short note tied to a trusty village pigeon.",
+      "openingLabel": "The pigeon lands and you untie a scroll",
+      "sendPhrase": "Your pigeon has set off.",
+      "travelPhrase": "Gliding over the rooftops",
+      "arrivedPhrase": "A pigeon tapped on your mailbox!",
+      "accentColor": "#7EC4CF",
+      "spriteFrames": 8,
+      "travelFrames": 4,
+      "openDurationMs": 2800
+    }
+  ],
+  "stamps": [
+    { "id": "heart", "label": "Loved it", "mark": "♥", "color": "#B33A3A" },
+    { "id": "smile", "label": "Smiled", "mark": ":)", "color": "#E8B84A" },
+    { "id": "thanks", "label": "Thanks", "mark": "TY", "color": "#6A994E" },
+    { "id": "tea", "label": "Tea soon", "mark": "TEA", "color": "#8B5A3C" },
+    { "id": "sparkle", "label": "Lovely", "mark": "★", "color": "#5699A8" }
+  ],
+  "avatars": [
+    { "id": "pigeon", "label": "Pip the Pigeon" },
+    { "id": "fox", "label": "Rusty the Fox" },
+    { "id": "frog", "label": "Moss the Frog" },
+    { "id": "owl", "label": "Barnaby the Owl" },
+    { "id": "cat", "label": "Biscuit the Cat" },
+    { "id": "mushroom", "label": "Buttoncap" },
+    { "id": "bee", "label": "Clover the Bee" },
+    { "id": "duck", "label": "Puddle the Duck" }
+  ],
+  "initialInvites": [
+    "VILLAGE-01",
+    "POST-2026",
+    "PIGEON-01",
+    "LETTER-02",
+    "PARCEL-03"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "pigeon-post",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A private, pixel-art messaging web app for a small circle of friends.",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "sprites": "node scripts/generate-sprites.mjs",
+    "install:all": "npm --prefix server install && npm --prefix web install",
+    "seed": "npm --prefix server run seed",
+    "build": "npm --prefix server run build && npm --prefix web run build",
+    "start:server": "npm --prefix server run start",
+    "start:web": "npm --prefix web run start"
+  }
+}
