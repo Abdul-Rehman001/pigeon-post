@@ -943,7 +943,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
 async function start() {
   await mongoose.connect(ENV.mongoUri);
-  console.log(`[db] Connected to MongoDB at ${ENV.mongoUri}`);
+  console.log('[db] Connected to MongoDB');
 
   const created = await ensureInitialInvites();
   const openInvites = await Invite.find({ usedBy: null }).sort({ createdAt: 1 }).limit(10).lean();
