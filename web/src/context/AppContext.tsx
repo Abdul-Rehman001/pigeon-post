@@ -11,7 +11,17 @@ import {
   type ThemeMode,
   type TimePhase,
 } from '@/lib/config';
-import { playArrive, setLocalMuted } from '@/lib/sound';
+import { invalidateCache } from '@/lib/cache';
+import {
+  cachePrivateKey,
+  clearCachedPrivateKey,
+  clearCryptoMemoryCache,
+  generateAndWrapKeyBundle,
+  isWebCryptoAvailable,
+  loadCachedPrivateKey,
+  unwrapPrivateKey,
+} from '@/lib/crypto';
+import { playArrive, playSeen, setLocalMuted } from '@/lib/sound';
 import type { AppCounts, MeUser, PublicUser } from '@/lib/types';
 
 export interface ArrivalToast {
@@ -45,6 +55,7 @@ function writeStoredThemeMode(mode: ThemeMode) {
 
 interface AppContextValue {
   user: MeUser | null;
+  privateKeyJwk: JsonWebKey | null;
   counts: AppCounts;
   loading: boolean;
   clockOffsetMs: number;
@@ -55,7 +66,8 @@ interface AppContextValue {
   dismissToast: () => void;
   showToast: (toast: ArrivalToast) => void;
   refreshMe: () => Promise<void>;
-  setSession: (user: MeUser, token?: string) => Promise<void>;
+  setSession: (user: MeUser, token?: string, privKeyJwk?: JsonWebKey | null) => Promise<void>;
+  unlockWithPassword: (password: string) => Promise<void>;
   logout: () => Promise<void>;
   updateSettings: (patch: {
     avatar?: string;
@@ -79,6 +91,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<MeUser | null>(null);
+  const [privateKeyJwk, setPrivateKeyJwk] = useState<JsonWebKey | null>(null);
   const [counts, setCounts] = useState<AppCounts>(DEFAULT_COUNTS);
   const [loading, setLoading] = useState(true);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
@@ -91,14 +104,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const soundEnabledRef = useRef(true);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Initialize theme from localStorage on client mount
   useEffect(() => {
     const stored = readStoredThemeMode();
     setThemeModeState(stored);
     setTimePhase(getTimePhase(stored));
   }, []);
 
-  // Recompute phase every minute and apply data-phase / data-theme on <html>
   useEffect(() => {
     const apply = () => {
       const nextPhase = getTimePhase(themeMode);
@@ -121,6 +132,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setThemeModeState(user.themeMode);
         writeStoredThemeMode(user.themeMode);
       }
+      // Restore cached private key for seamless page reloads
+      const cached = loadCachedPrivateKey(user.id);
+      if (cached) setPrivateKeyJwk(cached);
     }
   }, [user]);
 
@@ -143,8 +157,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (data.serverNow) {
         setClockOffsetMs(new Date(data.serverNow).getTime() - Date.now());
       }
+      const cached = loadCachedPrivateKey(data.user.id);
+      if (cached) setPrivateKeyJwk(cached);
     } catch {
       setUser(null);
+      setPrivateKeyJwk(null);
       setCounts(DEFAULT_COUNTS);
     } finally {
       setLoading(false);
@@ -155,7 +172,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void refreshMe();
   }, [refreshMe]);
 
-  // Manage Socket.IO connection tied to authenticated user
   useEffect(() => {
     if (!user) {
       if (socketRef.current) {
@@ -168,7 +184,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const token = getStoredToken();
     const socket = io(SOCKET_URL, {
       withCredentials: true,
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       auth: token ? { token } : undefined,
     });
     socketRef.current = socket;
@@ -189,7 +205,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     socket.on('message:arrived', (payload: { id: string; from: PublicUser | null; carrier: CarrierId }) => {
       const carrier = CARRIER_BY_ID[payload.carrier] || CARRIER_BY_ID.letter;
-      playArrive(soundEnabledRef.current);
+      playArrive(soundEnabledRef.current, payload.carrier);
       setCounts((prev) => ({
         ...prev,
         unopenedCount: prev.unopenedCount + 1,
@@ -221,6 +237,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       bump();
     });
 
+    socket.on('message:seen', () => {
+      playSeen(soundEnabledRef.current);
+      bump();
+    });
+
     socket.on('message:incoming_transit', () => {
       setCounts((prev) => ({ ...prev, inTransitInCount: prev.inTransitInCount + 1 }));
       bump();
@@ -247,25 +268,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id, refreshMe, showToast]);
 
   const setSession = useCallback(
-    async (nextUser: MeUser, token?: string) => {
+    async (nextUser: MeUser, token?: string, privKeyJwk?: JsonWebKey | null) => {
       if (token) setStoredToken(token);
+      if (privKeyJwk) {
+        cachePrivateKey(nextUser.id, privKeyJwk);
+        setPrivateKeyJwk(privKeyJwk);
+      }
       setUser(nextUser);
       await refreshMe();
     },
     [refreshMe]
   );
 
+  const unlockWithPassword = useCallback(
+    async (password: string) => {
+      if (!user) return;
+      if (!isWebCryptoAvailable()) {
+        throw new Error('Your browser does not support Web Crypto encryption.');
+      }
+
+      if (user.hasKeys && user.encryptedPrivateKey && user.keySalt && user.keyIv) {
+        // Verify password on server first for a clear error message, then unwrap locally.
+        const check = await apiFetch<{ user: MeUser }>('/api/auth/keys/unlock', {
+          method: 'POST',
+          body: JSON.stringify({ password }),
+        });
+        const priv = await unwrapPrivateKey(
+          password,
+          check.user.encryptedPrivateKey!,
+          check.user.keySalt!,
+          check.user.keyIv!
+        );
+        cachePrivateKey(check.user.id, priv);
+        setPrivateKeyJwk(priv);
+        setUser(check.user);
+      } else {
+        // Legacy account upgrading to E2EE for the first time
+        const bundle = await generateAndWrapKeyBundle(password);
+        const res = await apiFetch<{ user: MeUser }>('/api/auth/keys', {
+          method: 'POST',
+          body: JSON.stringify({
+            password,
+            publicKey: bundle.publicKey,
+            encryptedPrivateKey: bundle.encryptedPrivateKey,
+            keySalt: bundle.keySalt,
+            keyIv: bundle.keyIv,
+          }),
+        });
+        cachePrivateKey(res.user.id, bundle.privateKeyJwk);
+        setPrivateKeyJwk(bundle.privateKeyJwk);
+        setUser(res.user);
+      }
+    },
+    [user]
+  );
+
   const logout = useCallback(async () => {
+    const uid = user?.id;
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      // ignore network error on logout
+      // ignore
     }
     setStoredToken(null);
+    if (uid) clearCachedPrivateKey(uid);
+    clearCryptoMemoryCache();
+    invalidateCache();
+    setPrivateKeyJwk(null);
     setUser(null);
     setCounts(DEFAULT_COUNTS);
     dismissToast();
-  }, [dismissToast]);
+  }, [user?.id, dismissToast]);
 
   const updateSettings = useCallback(
     async (patch: {
@@ -316,6 +389,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         user,
+        privateKeyJwk,
         counts,
         loading,
         clockOffsetMs,
@@ -327,6 +401,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast,
         refreshMe,
         setSession,
+        unlockWithPassword,
         logout,
         updateSettings,
         toggleSound,

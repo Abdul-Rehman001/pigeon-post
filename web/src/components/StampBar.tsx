@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { GAME_CONFIG, STAMP_BY_ID } from '@/lib/config';
-import { playTap } from '@/lib/sound';
+import { playStamp } from '@/lib/sound';
 
 interface StampBarProps {
   messageId: string;
@@ -31,7 +31,7 @@ export function StampBar({
         method: 'POST',
         body: JSON.stringify({ stamp: next }),
       });
-      playTap(soundEnabled);
+      playStamp(soundEnabled);
       onUpdated?.(res.stamp);
     } catch {
       // ignore transient error

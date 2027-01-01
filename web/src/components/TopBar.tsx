@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
@@ -18,6 +18,11 @@ export function TopBar() {
   const { user, counts, toast, themeMode, timePhase, dismissToast, toggleSound, cycleThemeMode, logout } = useApp();
   const pathname = usePathname();
   const router = useRouter();
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname]);
 
   if (!user) return null;
 
@@ -41,23 +46,37 @@ export function TopBar() {
     router.push('/');
   };
 
+  const currentPath = pendingHref || pathname;
+
   return (
     <>
       <header className="topbar">
         <div className="topbar-inner">
-          <Link href="/village" className="brand-link" onClick={() => playTap(user.soundEnabled)}>
+          <Link
+            href="/village"
+            prefetch
+            className="brand-link"
+            onClick={() => {
+              setPendingHref('/village');
+              playTap(user.soundEnabled);
+            }}
+          >
             <AvatarSprite id="pigeon" scale={2} />
             <span className="brand-title">{GAME_CONFIG.appName}</span>
           </Link>
 
           <nav className="topbar-nav" aria-label="Village navigation">
             {navItems.map((item) => {
-              const active = pathname === item.href || (item.href === '/village' && pathname === '/');
+              const active = currentPath === item.href || (item.href === '/village' && currentPath === '/');
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  onClick={() => playTap(user.soundEnabled)}
+                  prefetch
+                  onClick={() => {
+                    setPendingHref(item.href);
+                    playTap(user.soundEnabled);
+                  }}
                   className={`nav-btn ${active ? 'nav-btn-active' : ''}`}
                 >
                   <span>{item.label}</span>
@@ -100,15 +119,18 @@ export function TopBar() {
         </div>
       </header>
 
-      {/* Mobile bottom tab bar for comfortable phone thumb navigation */}
       <nav className="bottom-nav" aria-label="Mobile navigation">
         {navItems.map((item) => {
-          const active = pathname === item.href || (item.href === '/village' && pathname === '/');
+          const active = currentPath === item.href || (item.href === '/village' && currentPath === '/');
           return (
             <Link
               key={item.href}
               href={item.href}
-              onClick={() => playTap(user.soundEnabled)}
+              prefetch
+              onClick={() => {
+                setPendingHref(item.href);
+                playTap(user.soundEnabled);
+              }}
               className={`bottom-nav-item ${active ? 'bottom-nav-active' : ''}`}
             >
               <span className="bottom-nav-label">{item.shortLabel}</span>

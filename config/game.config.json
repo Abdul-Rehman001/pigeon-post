@@ -1,7 +1,7 @@
 {
   "appName": "Pigeon Post",
   "tagline": "Slow, warm mail for a small circle of friends.",
-  "privacyNotice": "Messages are not end-to-end encrypted. Whoever runs the database can read them — only share what you would write on a postcard.",
+  "privacyNotice": "New messages are end-to-end encrypted in your browser before leaving your device — the database only stores ciphertext. Your key backup is locked with your password.",
   "carriers": [
     {
       "id": "superfast",

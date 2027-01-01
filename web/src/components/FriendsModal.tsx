@@ -213,6 +213,9 @@ export function FriendsModal({ open, onClose, onChanged }: FriendsModalProps) {
                   </div>
                 </div>
                 <div className="row-actions">
+                  <Link href={`/chat/${f.user.id}`} className="btn btn-primary btn-sm" onClick={onClose}>
+                    Chat
+                  </Link>
                   <Link href={`/write?to=${f.user.id}`} className="btn btn-wood btn-sm" onClick={onClose}>
                     Write
                   </Link>

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { fetchAndCache, getCached } from '@/lib/cache';
 import { CARRIER_BY_ID } from '@/lib/config';
 import { useApp } from '@/context/AppContext';
 import { playTap } from '@/lib/sound';
@@ -12,6 +13,7 @@ import type { FriendLink, UnopenedMailItem } from '@/lib/types';
 import { TopBar } from '@/components/TopBar';
 import { FriendsModal } from '@/components/FriendsModal';
 import { AvatarSprite, PixelImage, SpriteSheet } from '@/components/Sprite';
+import { EncryptionUnlockBanner } from '@/components/EncryptionUnlockBanner';
 
 interface VillageSnapshot {
   friends: FriendLink[];
@@ -28,7 +30,7 @@ interface VillageSnapshot {
 export default function VillagePage() {
   const { user, loading, socketVersion, timePhase } = useApp();
   const router = useRouter();
-  const [data, setData] = useState<VillageSnapshot | null>(null);
+  const [data, setData] = useState<VillageSnapshot | null>(() => getCached<VillageSnapshot>('village'));
   const [showFriends, setShowFriends] = useState(false);
   const [showMailbox, setShowMailbox] = useState(false);
 
@@ -39,10 +41,10 @@ export default function VillagePage() {
   const loadVillage = useCallback(async () => {
     if (!user) return;
     try {
-      const snap = await apiFetch<VillageSnapshot>('/api/village');
+      const snap = await fetchAndCache('village', () => apiFetch<VillageSnapshot>('/api/village'));
       setData(snap);
     } catch {
-      // keep previous state on transient network glitch
+      // keep cached state on transient network glitch
     }
   }, [user]);
 
@@ -77,6 +79,7 @@ export default function VillagePage() {
     <>
       <TopBar />
       <main className="page-wrap">
+        <EncryptionUnlockBanner />
         <div className="village-scene">
           {/* Sky band */}
           <div className="village-sky">
@@ -221,31 +224,41 @@ export default function VillagePage() {
                 </button>
               </div>
             ) : (
-              <div className="cottages-grid">
+              <div className="cottages-list">
                 {friends.map((f) => {
                   const unread = data?.unreadByFriend[f.user.id] || 0;
                   return (
                     <Link
                       key={f.friendshipId}
-                      href={`/write?to=${f.user.id}`}
-                      className="cottage-card"
+                      href={`/chat/${f.user.id}`}
+                      className={`cottage-row ${unread > 0 ? 'cottage-row-unread' : ''}`}
                       onClick={() => playTap(user.soundEnabled)}
                     >
-                      {unread > 0 && <span className="station-badge">{unread}</span>}
-                      <SpriteSheet
-                        src="/sprites/house-smoke.png"
-                        frameWidth={32}
-                        frameHeight={32}
-                        frames={4}
-                        scale={2}
-                        durationSec={1.6}
-                        ariaLabel={`${f.user.username}'s cottage`}
-                      />
-                      <div className="cottage-owner">
+                      <div className="cottage-row-left">
+                        <div className="cottage-row-house">
+                          <SpriteSheet
+                            src="/sprites/house-smoke.png"
+                            frameWidth={32}
+                            frameHeight={32}
+                            frames={4}
+                            scale={1}
+                            durationSec={1.6}
+                            ariaLabel={`${f.user.username}'s cottage`}
+                          />
+                        </div>
                         <AvatarSprite id={f.user.avatar} scale={2} />
-                        <strong>{f.user.username}</strong>
+                        <div className="cottage-row-text">
+                          <strong className="cottage-row-name">{f.user.username}</strong>
+                          <span className="cottage-hint">
+                            {unread > 0 ? 'New mail waiting in your box!' : `Tap to open chat · ${f.user.friendCode}`}
+                          </span>
+                        </div>
                       </div>
-                      <span className="cottage-hint">Tap to write a note</span>
+
+                      <div className="cottage-row-right">
+                        {unread > 0 && <span className="cottage-unread-pill">{unread} NEW</span>}
+                        <span className="cottage-open-pill">Chat →</span>
+                      </div>
                     </Link>
                   );
                 })}

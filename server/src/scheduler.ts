@@ -1,6 +1,8 @@
 import type { Server as SocketIOServer } from 'socket.io';
 import { Message, User } from './models';
 import { publicUser } from './auth';
+import { CARRIER_MAP } from './config';
+import { sendPushToUser } from './push';
 
 export function startDeliveryScheduler(io: SocketIOServer): NodeJS.Timeout {
   let busy = false;
@@ -21,7 +23,6 @@ export function startDeliveryScheduler(io: SocketIOServer): NodeJS.Timeout {
         .lean();
 
       for (const msg of due) {
-        // Atomically claim notification so two ticks/instances never double-emit.
         const claimed = await Message.findOneAndUpdate(
           { _id: msg._id, notifiedAt: null },
           { $set: { notifiedAt: now } },
@@ -35,7 +36,7 @@ export function startDeliveryScheduler(io: SocketIOServer): NodeJS.Timeout {
           User.findById(claimed.to),
         ]);
 
-        // Never send `body` in the arrival notification.
+        // Never send `body` or `iv` in arrival notifications.
         io.to(`user:${claimed.to.toString()}`).emit('message:arrived', {
           id: claimed._id.toString(),
           from: sender ? publicUser(sender) : null,
@@ -51,6 +52,17 @@ export function startDeliveryScheduler(io: SocketIOServer): NodeJS.Timeout {
           sentAt: claimed.sentAt,
           deliverAt: claimed.deliverAt,
         });
+
+        // Fire Web Push to closed tabs / phones (metadata only, never message text!)
+        const carrier = CARRIER_MAP.get(claimed.carrier);
+        void sendPushToUser(claimed.to, {
+          title: 'The red flag is up!',
+          body: sender
+            ? `${carrier?.arrivedPhrase || 'New mail arrived!'} From ${sender.username}.`
+            : carrier?.arrivedPhrase || 'New mail arrived!',
+          url: `/open/${claimed._id.toString()}`,
+          tag: `pp-arrive-${claimed._id.toString()}`,
+        });
       }
     } catch (err) {
       console.error('[scheduler] delivery check failed:', err);
@@ -59,7 +71,6 @@ export function startDeliveryScheduler(io: SocketIOServer): NodeJS.Timeout {
     }
   };
 
-  // Run immediately on boot to announce any mail that became due while offline.
   void tick();
   return setInterval(tick, 1000);
 }

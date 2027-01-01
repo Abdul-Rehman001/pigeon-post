@@ -7,7 +7,8 @@ import mongoose, { Types } from 'mongoose';
 import { Server as SocketIOServer } from 'socket.io';
 
 import { CARRIER_MAP, ENV, GAME_CONFIG, VALID_AVATARS, VALID_STAMPS, VALID_THEME_MODES } from './config';
-import { Friendship, Invite, Message, User } from './models';
+import { Friendship, Invite, Message, PushSubscription, User } from './models';
+import { PUSH_ENABLED, sendPushToUser } from './push';
 import {
   clearAuthCookie,
   extractTokenFromCookieHeader,
@@ -132,6 +133,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 });
 
 app.get('/api/config', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'public, max-age=300');
   res.json({
     appName: GAME_CONFIG.appName,
     tagline: GAME_CONFIG.tagline,
@@ -150,6 +152,10 @@ app.post(
     const rawUsername = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '');
     const avatar = String(req.body?.avatar || 'pigeon');
+    const publicKey = typeof req.body?.publicKey === 'string' ? req.body.publicKey : null;
+    const encryptedPrivateKey = typeof req.body?.encryptedPrivateKey === 'string' ? req.body.encryptedPrivateKey : null;
+    const keySalt = typeof req.body?.keySalt === 'string' ? req.body.keySalt : null;
+    const keyIv = typeof req.body?.keyIv === 'string' ? req.body.keyIv : null;
 
     if (!rawInvite) {
       res.status(400).json({ error: 'An invite code is needed to pass the village gate.' });
@@ -193,6 +199,10 @@ app.post(
       passwordHash,
       avatar,
       friendCode,
+      publicKey,
+      encryptedPrivateKey,
+      keySalt,
+      keyIv,
     });
 
     const claimed = await Invite.findOneAndUpdate(
@@ -287,6 +297,123 @@ app.patch(
     }
     await user.save();
     res.json({ user: meUser(user) });
+  })
+);
+
+// Upload E2EE key bundle for accounts created before encryption was enabled (requires password proof).
+app.post(
+  '/api/auth/keys',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = req.user!;
+    const password = String(req.body?.password || '');
+    const publicKey = typeof req.body?.publicKey === 'string' ? req.body.publicKey : '';
+    const encryptedPrivateKey = typeof req.body?.encryptedPrivateKey === 'string' ? req.body.encryptedPrivateKey : '';
+    const keySalt = typeof req.body?.keySalt === 'string' ? req.body.keySalt : '';
+    const keyIv = typeof req.body?.keyIv === 'string' ? req.body.keyIv : '';
+
+    if (!password || !(await verifyPassword(password, user.passwordHash))) {
+      res.status(401).json({ error: 'Wrong password.' });
+      return;
+    }
+    if (!publicKey || !encryptedPrivateKey || !keySalt || !keyIv) {
+      res.status(400).json({ error: 'Incomplete encryption key bundle.' });
+      return;
+    }
+
+    user.publicKey = publicKey;
+    user.encryptedPrivateKey = encryptedPrivateKey;
+    user.keySalt = keySalt;
+    user.keyIv = keyIv;
+    await user.save();
+    res.json({ user: meUser(user) });
+  })
+);
+
+// Verify password to unlock an existing key bundle on a logged-in session.
+app.post(
+  '/api/auth/keys/unlock',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = req.user!;
+    const password = String(req.body?.password || '');
+    if (!password || !(await verifyPassword(password, user.passwordHash))) {
+      res.status(401).json({ error: 'Wrong password.' });
+      return;
+    }
+    res.json({ user: meUser(user) });
+  })
+);
+
+// ---- Web Push Notification Routes ----
+app.get('/api/push/public-key', (_req: Request, res: Response) => {
+  res.json({
+    enabled: PUSH_ENABLED,
+    publicKey: PUSH_ENABLED ? ENV.vapidPublicKey : null,
+  });
+});
+
+app.post(
+  '/api/push/subscribe',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    if (!PUSH_ENABLED) {
+      res.status(503).json({ error: 'Push notifications are not configured on the server yet.' });
+      return;
+    }
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    const p256dh = typeof req.body?.keys?.p256dh === 'string' ? req.body.keys.p256dh : '';
+    const auth = typeof req.body?.keys?.auth === 'string' ? req.body.keys.auth : '';
+    if (!endpoint || !p256dh || !auth) {
+      res.status(400).json({ error: 'Invalid push subscription.' });
+      return;
+    }
+
+    await PushSubscription.findOneAndUpdate(
+      { endpoint },
+      {
+        $set: {
+          user: req.user!._id,
+          endpoint,
+          keys: { p256dh, auth },
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 200),
+        },
+      },
+      { upsert: true, new: true }
+    );
+    res.status(201).json({ ok: true });
+  })
+);
+
+app.delete(
+  '/api/push/unsubscribe',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    if (endpoint) {
+      await PushSubscription.deleteOne({ user: req.user!._id, endpoint });
+    } else {
+      await PushSubscription.deleteMany({ user: req.user!._id });
+    }
+    res.json({ ok: true });
+  })
+);
+
+app.post(
+  '/api/push/test',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    if (!PUSH_ENABLED) {
+      res.status(503).json({ error: 'Push notifications are not configured on the server yet.' });
+      return;
+    }
+    const count = await sendPushToUser(req.user!._id, {
+      title: 'Pigeon Post test',
+      body: 'Your mailbox bell is working loud and clear!',
+      url: '/village',
+      tag: 'pp-test',
+    });
+    res.json({ ok: true, sent: count });
   })
 );
 
@@ -552,7 +679,9 @@ app.post(
     const toId = String(req.body?.to || '');
     const carrierId = String(req.body?.carrier || '');
     const rawBody = typeof req.body?.body === 'string' ? req.body.body : '';
-    const body = rawBody.trim();
+    const encrypted = req.body?.encrypted === true;
+    const iv = typeof req.body?.iv === 'string' && req.body.iv.trim() ? req.body.iv.trim() : null;
+    const body = encrypted ? rawBody.trim() : rawBody.trim();
 
     if (!isValidObjectId(toId)) {
       res.status(400).json({ error: 'Choose a friend to write to.' });
@@ -567,7 +696,18 @@ app.post(
       res.status(400).json({ error: 'Write a few words before sealing your message.' });
       return;
     }
-    if (body.length > carrier.maxChars) {
+    if (encrypted) {
+      if (!iv) {
+        res.status(400).json({ error: 'Encrypted messages must include an IV.' });
+        return;
+      }
+      // Safe upper bound for base64 AES-GCM ciphertext of UTF-8 text up to carrier.maxChars
+      const maxCipherLen = carrier.maxChars * 6 + 256;
+      if (body.length > maxCipherLen) {
+        res.status(400).json({ error: `Encrypted message exceeds ${carrier.name} limit.` });
+        return;
+      }
+    } else if (body.length > carrier.maxChars) {
       res.status(400).json({
         error: `${carrier.name} carries up to ${carrier.maxChars} characters (you wrote ${body.length}).`,
       });
@@ -623,6 +763,8 @@ app.post(
       from: sender._id,
       to: recipient._id,
       body,
+      encrypted,
+      iv: encrypted ? iv : null,
       carrier: carrier.id,
       travelSeconds,
       sentAt,
@@ -648,6 +790,8 @@ app.post(
         id: message._id.toString(),
         from: publicUser(sender),
         to: publicUser(recipient),
+        encrypted: message.encrypted,
+        iv: message.iv,
         carrier: message.carrier,
         travelSeconds,
         sentAt: message.sentAt,
@@ -793,7 +937,12 @@ app.post(
       if (!msg.notifiedAt) msg.notifiedAt = now;
       await msg.save();
       firstOpen = true;
-      io.to(`user:${userId.toString()}`).emit('message:opened', { id: msg._id.toString() });
+      io.to(`user:${userId.toString()}`).emit('message:opened', { id: msg._id.toString(), openedAt: msg.openedAt });
+      io.to(`user:${msg.from.toString()}`).emit('message:seen', {
+        id: msg._id.toString(),
+        to: userId.toString(),
+        openedAt: msg.openedAt,
+      });
     }
 
     const [sender, recipient] = await Promise.all([
@@ -809,6 +958,8 @@ app.post(
         from: sender ? publicUser(sender) : null,
         to: recipient ? publicUser(recipient) : null,
         body: msg.body,
+        encrypted: Boolean(msg.encrypted),
+        iv: msg.iv || null,
         carrier: msg.carrier,
         travelSeconds: msg.travelSeconds,
         sentAt: msg.sentAt,
@@ -817,6 +968,120 @@ app.post(
         stamp: msg.stamp || null,
         stampedAt: msg.stampedAt || null,
       },
+    });
+  })
+);
+
+// Explicit "Mark as seen" endpoint for arrived messages inside the chat thread.
+app.post(
+  '/api/messages/:id/seen',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid message ID.' });
+      return;
+    }
+    const userId = req.user!._id;
+    const now = new Date();
+    const msg = await Message.findById(id);
+    if (!msg) {
+      res.status(404).json({ error: 'Letter not found.' });
+      return;
+    }
+    if (!msg.to.equals(userId)) {
+      res.status(403).json({ error: 'Only the recipient can mark a message as seen.' });
+      return;
+    }
+    if (msg.deliverAt.getTime() > now.getTime()) {
+      res.status(403).json({ error: 'This message has not arrived yet.' });
+      return;
+    }
+    if (!msg.openedAt) {
+      msg.openedAt = now;
+      if (!msg.notifiedAt) msg.notifiedAt = now;
+      await msg.save();
+      io.to(`user:${userId.toString()}`).emit('message:opened', { id: msg._id.toString(), openedAt: msg.openedAt });
+      io.to(`user:${msg.from.toString()}`).emit('message:seen', {
+        id: msg._id.toString(),
+        to: userId.toString(),
+        openedAt: msg.openedAt,
+      });
+    }
+    res.json({ ok: true, id: msg._id.toString(), openedAt: msg.openedAt });
+  })
+);
+
+// Chronological chat-style thread between current user and one accepted friend.
+// Strictly omits `body` and `iv` on incoming messages that are still travelling OR unopened!
+app.get(
+  '/api/messages/thread/:friendId',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const friendIdRaw = String(req.params.friendId);
+    if (!isValidObjectId(friendIdRaw)) {
+      res.status(400).json({ error: 'Invalid friend ID.' });
+      return;
+    }
+
+    const userId = req.user!._id;
+    const friendId = new Types.ObjectId(friendIdRaw);
+
+    const friendship = await Friendship.findOne({
+      status: 'accepted',
+      $or: [
+        { requester: userId, recipient: friendId },
+        { requester: friendId, recipient: userId },
+      ],
+    });
+    if (!friendship) {
+      res.status(403).json({ error: 'You can only view chats with accepted friends.' });
+      return;
+    }
+
+    const friend = await User.findById(friendId);
+    if (!friend) {
+      res.status(404).json({ error: 'Friend not found.' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const docs = await Message.find({
+      $or: [
+        { from: userId, to: friendId },
+        { from: friendId, to: userId },
+      ],
+    })
+      .sort({ sentAt: 1 })
+      .limit(300)
+      .lean();
+
+    const messages = docs.map((m) => {
+      const isSent = m.from.equals(userId);
+      const arrived = m.deliverAt.getTime() <= nowMs;
+      const canRead = isSent || (arrived && Boolean(m.openedAt));
+      return {
+        id: m._id.toString(),
+        direction: isSent ? 'sent' : 'received',
+        body: canRead ? m.body : null,
+        encrypted: Boolean(m.encrypted),
+        iv: canRead ? m.iv || null : null,
+        carrier: m.carrier,
+        travelSeconds: m.travelSeconds,
+        sentAt: m.sentAt,
+        deliverAt: m.deliverAt,
+        openedAt: m.openedAt,
+        arrived,
+        sealed: !canRead,
+        stamp: m.stamp || null,
+        stampedAt: m.stampedAt || null,
+      };
+    });
+
+    res.json({
+      serverNow: new Date(nowMs).toISOString(),
+      friend: publicUser(friend),
+      messages,
     });
   })
 );
@@ -921,6 +1186,8 @@ app.get(
           from: userMap.get(m.from.toString()) || null,
           to: userMap.get(m.to.toString()) || null,
           body: m.body,
+          encrypted: Boolean(m.encrypted),
+          iv: m.iv || null,
           carrier: m.carrier,
           travelSeconds: m.travelSeconds,
           sentAt: m.sentAt,

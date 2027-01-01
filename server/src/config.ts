@@ -60,4 +60,7 @@ export const ENV = {
   jwtSecret: process.env.JWT_SECRET || 'dev-pigeon-post-secret-change-me',
   webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
   isProd: process.env.NODE_ENV === 'production',
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
+  vapidSubject: process.env.VAPID_SUBJECT || 'mailto:hello@pigeonpost.app',
 };

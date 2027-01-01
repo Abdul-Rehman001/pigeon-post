@@ -5,16 +5,18 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
 import { CARRIER_BY_ID } from '@/lib/config';
+import { decryptFromPeer } from '@/lib/crypto';
 import { useApp } from '@/context/AppContext';
 import { playOpen } from '@/lib/sound';
 import { formatPostDate } from '@/lib/time';
 import type { FullMessage } from '@/lib/types';
 import { AvatarSprite, SpriteSheet } from '@/components/Sprite';
 import { StampBar } from '@/components/StampBar';
+import { EncryptionUnlockBanner } from '@/components/EncryptionUnlockBanner';
 
 export default function OpeningPage() {
   const { id } = useParams<{ id: string }>();
-  const { user, loading, refreshMe } = useApp();
+  const { user, privateKeyJwk, loading, refreshMe } = useApp();
   const router = useRouter();
 
   const [message, setMessage] = useState<FullMessage | null>(null);
@@ -37,7 +39,20 @@ export default function OpeningPage() {
           method: 'POST',
         });
         if (cancelled) return;
-        setMessage(res.message);
+        let decryptedBody = res.message.body;
+        if (res.message.encrypted && res.message.iv) {
+          const peer =
+            res.message.from && res.message.from.id !== user.id
+              ? res.message.from
+              : res.message.to;
+          decryptedBody = await decryptFromPeer(
+            res.message.body,
+            res.message.iv,
+            privateKeyJwk,
+            peer?.publicKey
+          );
+        }
+        setMessage({ ...res.message, body: decryptedBody });
         if (res.firstOpen) void refreshMe();
 
         const carrier = CARRIER_BY_ID[res.message.carrier] || CARRIER_BY_ID.letter;
@@ -70,7 +85,7 @@ export default function OpeningPage() {
       cancelled = true;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [user, id, refreshMe]);
+  }, [user, id, privateKeyJwk, refreshMe]);
 
   const handleSkip = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -144,6 +159,9 @@ export default function OpeningPage() {
 
   return (
     <main className="opening-stage">
+      <div style={{ width: '100%', maxWidth: 660 }}>
+        <EncryptionUnlockBanner />
+      </div>
       <article className="letter-reveal">
         <div className="letter-head">
           <div className="row-person">
@@ -174,9 +192,14 @@ export default function OpeningPage() {
         <div className="letter-actions">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {replyTarget && (
-              <Link href={`/write?to=${replyTarget.id}`} className="btn btn-primary">
-                Write back to {replyTarget.username}
-              </Link>
+              <>
+                <Link href={`/chat/${replyTarget.id}`} className="btn btn-primary">
+                  Open chat with {replyTarget.username}
+                </Link>
+                <Link href={`/write?to=${replyTarget.id}`} className="btn btn-wood">
+                  Write back
+                </Link>
+              </>
             )}
             <button type="button" className="btn btn-sky" onClick={handleReplay}>
               Replay opening

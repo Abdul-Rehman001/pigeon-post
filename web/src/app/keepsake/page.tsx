@@ -4,18 +4,22 @@ import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { fetchAndCache, getCached } from '@/lib/cache';
 import { CARRIER_BY_ID } from '@/lib/config';
+import { decryptFromPeer } from '@/lib/crypto';
 import { useApp } from '@/context/AppContext';
 import { formatPostDate } from '@/lib/time';
 import type { FriendLink, KeepsakeItem } from '@/lib/types';
 import { TopBar } from '@/components/TopBar';
 import { AvatarSprite, PixelImage } from '@/components/Sprite';
 import { StampBar } from '@/components/StampBar';
+import { EncryptionUnlockBanner } from '@/components/EncryptionUnlockBanner';
 
 function KeepsakeInner() {
-  const { user, loading, socketVersion } = useApp();
+  const { user, privateKeyJwk, loading, socketVersion } = useApp();
   const router = useRouter();
-  const [friends, setFriends] = useState<FriendLink[]>([]);
+  const cachedFriends = getCached<{ accepted: FriendLink[] }>('friends')?.accepted || [];
+  const [friends, setFriends] = useState<FriendLink[]>(cachedFriends);
   const [messages, setMessages] = useState<KeepsakeItem[]>([]);
   const [friendFilter, setFriendFilter] = useState('');
   const [direction, setDirection] = useState<'all' | 'received' | 'sent'>('all');
@@ -27,26 +31,43 @@ function KeepsakeInner() {
 
   useEffect(() => {
     if (!user) return;
-    apiFetch<{ accepted: FriendLink[] }>('/api/friends')
+    fetchAndCache('friends', () => apiFetch<{ accepted: FriendLink[] }>('/api/friends'))
       .then((d) => setFriends(d.accepted))
       .catch(() => {});
   }, [user, socketVersion]);
 
   const loadMessages = useCallback(async () => {
     if (!user) return;
-    setFetching(true);
+    const qs = new URLSearchParams();
+    if (friendFilter) qs.set('friendId', friendFilter);
+    qs.set('direction', direction);
+    const cacheKey = `keepsake:${qs.toString()}`;
+    const cached = getCached<KeepsakeItem[]>(cacheKey);
+    if (cached) setMessages(cached);
+    else setFetching(true);
+
     try {
-      const qs = new URLSearchParams();
-      if (friendFilter) qs.set('friendId', friendFilter);
-      qs.set('direction', direction);
-      const data = await apiFetch<{ messages: KeepsakeItem[] }>(`/api/messages/keepsake?${qs.toString()}`);
-      setMessages(data.messages);
+      const data = await fetchAndCache(cacheKey, async () => {
+        const res = await apiFetch<{ messages: KeepsakeItem[] }>(`/api/messages/keepsake?${qs.toString()}`);
+        return res.messages;
+      });
+      const decrypted = await Promise.all(
+        data.map(async (m) => {
+          if (m.encrypted && m.iv) {
+            const peer = m.direction === 'received' ? m.from : m.to;
+            const plain = await decryptFromPeer(m.body, m.iv, privateKeyJwk, peer?.publicKey);
+            return { ...m, body: plain };
+          }
+          return m;
+        })
+      );
+      setMessages(decrypted);
     } catch {
-      // ignore
+      // keep cached view
     } finally {
       setFetching(false);
     }
-  }, [user, friendFilter, direction]);
+  }, [user, friendFilter, direction, privateKeyJwk]);
 
   useEffect(() => {
     void loadMessages();
@@ -70,6 +91,8 @@ function KeepsakeInner() {
             New letter
           </Link>
         </div>
+
+        <EncryptionUnlockBanner />
 
         <div className="filter-bar">
           <select
@@ -122,8 +145,15 @@ function KeepsakeInner() {
                           {m.direction === 'received' ? 'From' : 'To'} {other?.username || 'a friend'}
                         </strong>
                         <div className="person-sub">
-                          {m.direction === 'received' ? 'Received' : m.delivered ? 'Delivered' : 'In transit'} ·{' '}
-                          {formatPostDate(m.sentAt)}
+                          {m.direction === 'received'
+                            ? 'Received'
+                            : m.openedAt
+                              ? '✓✓ Seen'
+                              : m.delivered
+                                ? '✓ Delivered'
+                                : 'In transit'}{' '}
+                          · {formatPostDate(m.sentAt)}
+                          {m.encrypted ? ' · E2EE' : ''}
                         </div>
                       </div>
                     </div>
@@ -152,11 +182,11 @@ function KeepsakeInner() {
                     </span>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <Link href={`/open/${m.id}`} className="btn btn-sky btn-sm">
-                        Replay opening
+                        Replay
                       </Link>
                       {other && (
-                        <Link href={`/write?to=${other.id}`} className="btn btn-paper btn-sm">
-                          Write back
+                        <Link href={`/chat/${other.id}`} className="btn btn-wood btn-sm">
+                          Open chat
                         </Link>
                       )}
                     </div>

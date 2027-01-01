@@ -6,6 +6,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: GAME_CONFIG.appName,
   description: GAME_CONFIG.tagline,
+  manifest: '/manifest.webmanifest',
   icons: {
     icon: '/pigeon.ico',
     shortcut: '/pigeon.ico',

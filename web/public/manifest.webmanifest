@@ -1,0 +1,16 @@
+{
+  "name": "Pigeon Post",
+  "short_name": "Pigeon Post",
+  "description": "Slow, warm, encrypted mail for a small circle of friends.",
+  "start_url": "/village",
+  "display": "standalone",
+  "background_color": "#F4E4C1",
+  "theme_color": "#8B5A3C",
+  "icons": [
+    {
+      "src": "/pigeon.ico",
+      "sizes": "any",
+      "type": "image/x-icon"
+    }
+  ]
+}

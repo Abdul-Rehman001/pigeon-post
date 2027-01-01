@@ -10,6 +10,11 @@ export interface IUser {
   soundEnabled: boolean;
   readableFont: boolean;
   themeMode: 'auto' | 'day' | 'night';
+  // End-to-End Encryption (ECDH P-256) key bundle
+  publicKey: string | null;
+  encryptedPrivateKey: string | null;
+  keySalt: string | null;
+  keyIv: string | null;
   createdAt: Date;
 }
 
@@ -23,6 +28,10 @@ const userSchema = new Schema<IUser>(
     soundEnabled: { type: Boolean, default: true },
     readableFont: { type: Boolean, default: false },
     themeMode: { type: String, enum: ['auto', 'day', 'night'], default: 'auto' },
+    publicKey: { type: String, default: null },
+    encryptedPrivateKey: { type: String, default: null },
+    keySalt: { type: String, default: null },
+    keyIv: { type: String, default: null },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: 'users' }
 );
@@ -70,6 +79,8 @@ export interface IMessage {
   from: Types.ObjectId;
   to: Types.ObjectId;
   body: string;
+  encrypted: boolean;
+  iv: string | null;
   carrier: 'superfast' | 'letter' | 'pigeon';
   travelSeconds: number;
   sentAt: Date;
@@ -85,6 +96,8 @@ const messageSchema = new Schema<IMessage>(
     from: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     to: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     body: { type: String, required: true },
+    encrypted: { type: Boolean, default: false },
+    iv: { type: String, default: null },
     carrier: { type: String, enum: ['superfast', 'letter', 'pigeon'], required: true },
     travelSeconds: { type: Number, required: true, default: 300 },
     sentAt: { type: Date, required: true, default: () => new Date() },
@@ -99,8 +112,35 @@ const messageSchema = new Schema<IMessage>(
 messageSchema.index({ to: 1, deliverAt: 1, openedAt: 1 });
 messageSchema.index({ from: 1, deliverAt: 1 });
 messageSchema.index({ deliverAt: 1, notifiedAt: 1 });
+messageSchema.index({ from: 1, to: 1, sentAt: 1 });
+
+export interface IPushSubscription {
+  _id: Types.ObjectId;
+  user: Types.ObjectId;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent: string;
+  createdAt: Date;
+}
+
+const pushSubscriptionSchema = new Schema<IPushSubscription>(
+  {
+    user: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    endpoint: { type: String, required: true, unique: true },
+    keys: {
+      p256dh: { type: String, required: true },
+      auth: { type: String, required: true },
+    },
+    userAgent: { type: String, default: '' },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, collection: 'push_subscriptions' }
+);
 
 export const User = mongoose.model<IUser>('User', userSchema);
 export const Invite = mongoose.model<IInvite>('Invite', inviteSchema);
 export const Friendship = mongoose.model<IFriendship>('Friendship', friendshipSchema);
 export const Message = mongoose.model<IMessage>('Message', messageSchema);
+export const PushSubscription = mongoose.model<IPushSubscription>('PushSubscription', pushSubscriptionSchema);

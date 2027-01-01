@@ -88,6 +88,7 @@ export function publicUser(user: IUser) {
     username: user.username,
     avatar: user.avatar,
     friendCode: user.friendCode,
+    publicKey: user.publicKey || null,
   };
 }
 
@@ -97,6 +98,10 @@ export function meUser(user: IUser) {
     soundEnabled: user.soundEnabled,
     readableFont: user.readableFont,
     themeMode: user.themeMode || 'auto',
+    encryptedPrivateKey: user.encryptedPrivateKey || null,
+    keySalt: user.keySalt || null,
+    keyIv: user.keyIv || null,
+    hasKeys: Boolean(user.publicKey && user.encryptedPrivateKey && user.keySalt && user.keyIv),
     createdAt: user.createdAt,
   };
 }

@@ -4,22 +4,28 @@ import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { fetchAndCache, getCached, invalidateCache } from '@/lib/cache';
 import { CARRIER_BY_ID, GAME_CONFIG, type CarrierId } from '@/lib/config';
+import { encryptForPeer } from '@/lib/crypto';
 import { useApp } from '@/context/AppContext';
 import { playSend, playTap } from '@/lib/sound';
 import { formatShortTravel, formatTravelLabel } from '@/lib/time';
 import type { FriendLink } from '@/lib/types';
 import { TopBar } from '@/components/TopBar';
 import { AvatarSprite, PixelImage, SpriteSheet } from '@/components/Sprite';
+import { EncryptionUnlockBanner } from '@/components/EncryptionUnlockBanner';
 
 function WriteDeskInner() {
-  const { user, loading, refreshMe } = useApp();
+  const { user, privateKeyJwk, loading, refreshMe } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const presetTo = params.get('to') || '';
 
-  const [friends, setFriends] = useState<FriendLink[]>([]);
-  const [selectedTo, setSelectedTo] = useState(presetTo);
+  const cachedFriends = getCached<{ accepted: FriendLink[] }>('friends')?.accepted || [];
+  const [friends, setFriends] = useState<FriendLink[]>(cachedFriends);
+  const [selectedTo, setSelectedTo] = useState(() =>
+    presetTo || cachedFriends[0]?.user.id || ''
+  );
   const [carrierId, setCarrierId] = useState<CarrierId>('letter');
   const [travelSeconds, setTravelSeconds] = useState<number>(CARRIER_BY_ID.letter.travelSeconds);
   const [customInput, setCustomInput] = useState<string>(String(CARRIER_BY_ID.letter.travelSeconds));
@@ -40,17 +46,19 @@ function WriteDeskInner() {
   const loadFriends = useCallback(async () => {
     if (!user) return;
     try {
-      const data = await apiFetch<{ accepted: FriendLink[] }>('/api/friends');
+      const data = await fetchAndCache('friends', () =>
+        apiFetch<{ accepted: FriendLink[] }>('/api/friends')
+      );
       setFriends(data.accepted);
-      if (presetTo && data.accepted.some((f) => f.user.id === presetTo)) {
-        setSelectedTo(presetTo);
-      } else if (!selectedTo && data.accepted.length > 0) {
-        setSelectedTo(data.accepted[0].user.id);
-      }
+      setSelectedTo((prev) => {
+        if (presetTo && data.accepted.some((f) => f.user.id === presetTo)) return presetTo;
+        if (prev && data.accepted.some((f) => f.user.id === prev)) return prev;
+        return data.accepted[0]?.user.id || '';
+      });
     } catch {
-      // ignore
+      // keep cached friends on transient error
     }
-  }, [user, presetTo, selectedTo]);
+  }, [user, presetTo]);
 
   useEffect(() => {
     void loadFriends();
@@ -113,11 +121,34 @@ function WriteDeskInner() {
 
     setBusy(true);
     try {
+      const targetFriend = friends.find((f) => f.user.id === selectedTo)?.user;
+      let payload: Record<string, unknown> = {
+        to: selectedTo,
+        body: body.trim(),
+        carrier: carrierId,
+        travelSeconds,
+        encrypted: false,
+      };
+      if (privateKeyJwk && targetFriend?.publicKey) {
+        const enc = await encryptForPeer(body.trim(), privateKeyJwk, targetFriend.publicKey);
+        payload = {
+          to: selectedTo,
+          body: enc.body,
+          iv: enc.iv,
+          encrypted: true,
+          carrier: carrierId,
+          travelSeconds,
+        };
+      }
       const res = await apiFetch<{ sendPhrase: string; message: { to: { username: string } | null } }>('/api/messages', {
         method: 'POST',
-        body: JSON.stringify({ to: selectedTo, body, carrier: carrierId, travelSeconds }),
+        body: JSON.stringify(payload),
       });
       playSend(carrierId, user?.soundEnabled ?? true);
+      invalidateCache('village');
+      invalidateCache('journey');
+      invalidateCache(`thread:${selectedTo}`);
+      invalidateCache('keepsake');
       setSentResult({
         phrase: res.sendPhrase,
         carrier: carrierId,
@@ -152,6 +183,8 @@ function WriteDeskInner() {
           </Link>
         </div>
 
+        <EncryptionUnlockBanner />
+
         {sentResult ? (
           <section className="panel sent-stage">
             <h2 className="heading-md">{sentResult.phrase}</h2>
@@ -172,6 +205,9 @@ function WriteDeskInner() {
               </div>
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 14 }}>
+              <Link href={`/chat/${selectedTo}`} className="btn btn-sky">
+                Open chat
+              </Link>
               <Link href="/journey" className="btn btn-primary">
                 Watch it travel
               </Link>

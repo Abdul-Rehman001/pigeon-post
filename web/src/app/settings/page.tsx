@@ -3,19 +3,30 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import { GAME_CONFIG, type ThemeMode } from '@/lib/config';
+import { GAME_CONFIG, type CarrierId, type ThemeMode } from '@/lib/config';
 import { useApp } from '@/context/AppContext';
-import { playArrive, playTap } from '@/lib/sound';
+import { getPushStatus, subscribeToPush, unsubscribeFromPush } from '@/lib/push';
+import { playArrive, playOpen, playSend, playStamp, playTap } from '@/lib/sound';
 import type { InviteItem } from '@/lib/types';
 import { TopBar } from '@/components/TopBar';
 import { AvatarSprite } from '@/components/Sprite';
+import { EncryptionUnlockBanner } from '@/components/EncryptionUnlockBanner';
 
 export default function SettingsPage() {
-  const { user, loading, themeMode, timePhase, updateSettings, setThemeMode } = useApp();
+  const { user, privateKeyJwk, loading, themeMode, timePhase, updateSettings, setThemeMode } = useApp();
   const router = useRouter();
   const [invites, setInvites] = useState<InviteItem[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  // Push notification state
+  const [pushState, setPushState] = useState<{
+    supported: boolean;
+    serverEnabled: boolean;
+    subscribed: boolean;
+    permission: NotificationPermission | 'unsupported';
+  }>({ supported: false, serverEnabled: false, subscribed: false, permission: 'unsupported' });
+  const [pushBusy, setPushBusy] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) router.replace('/');
@@ -31,16 +42,22 @@ export default function SettingsPage() {
     }
   }, [user]);
 
+  const refreshPush = useCallback(async () => {
+    const status = await getPushStatus();
+    setPushState(status);
+  }, []);
+
   useEffect(() => {
     void loadInvites();
-  }, [loadInvites]);
+    void refreshPush();
+  }, [loadInvites, refreshPush]);
 
   if (loading || !user) return null;
 
   const flash = (msg: string) => {
     setError('');
     setNotice(msg);
-    setTimeout(() => setNotice(''), 2800);
+    setTimeout(() => setNotice(''), 3000);
   };
 
   const handleAvatar = async (id: string) => {
@@ -60,6 +77,47 @@ export default function SettingsPage() {
       flash(mode === 'auto' ? `Sky follows local time (now ${timePhase}).` : `Switched to ${mode} mode.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update theme.');
+    }
+  };
+
+  const handleEnablePush = async () => {
+    setError('');
+    setPushBusy(true);
+    try {
+      await subscribeToPush();
+      await refreshPush();
+      flash('Push notifications enabled for this device!');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not enable push notifications.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setError('');
+    setPushBusy(true);
+    try {
+      await unsubscribeFromPush();
+      await refreshPush();
+      flash('Push notifications turned off.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not disable push notifications.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setError('');
+    setPushBusy(true);
+    try {
+      const res = await apiFetch<{ sent: number }>('/api/push/test', { method: 'POST' });
+      flash(res.sent > 0 ? 'Test notification sent!' : 'No active device subscribed yet.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send test push.');
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -109,10 +167,66 @@ export default function SettingsPage() {
           <span className="code-pill">{user.username}</span>
         </div>
 
+        <EncryptionUnlockBanner />
+
         {notice && <div className="alert-box alert-ok">{notice}</div>}
         {error && <div className="alert-box alert-error">{error}</div>}
 
         <div className="settings-stack">
+          {/* Encryption Status */}
+          <section className="panel">
+            <h2 className="label-heading">Privacy & Encryption</h2>
+            <div className="toggle-row">
+              <div>
+                <strong>{privateKeyJwk ? 'End-to-end encryption active' : 'Encryption key locked'}</strong>
+                <div className="person-sub">
+                  {privateKeyJwk
+                    ? 'New messages are encrypted in your browser before sending. MongoDB only stores ciphertext.'
+                    : 'Unlock with your password above to enable encrypted sending and reading.'}
+                </div>
+              </div>
+              <span className="code-pill" style={{ background: privateKeyJwk ? '#DFF0D3' : '#FADADA', color: '#2B1D2F' }}>
+                {privateKeyJwk ? 'E2EE ON' : 'LOCKED'}
+              </span>
+            </div>
+          </section>
+
+          {/* Push Notifications */}
+          <section className="panel">
+            <h2 className="label-heading">Push Notifications</h2>
+            <div className="toggle-row">
+              <div>
+                <strong>Mailbox arrival alerts</strong>
+                <div className="person-sub">
+                  {!pushState.supported
+                    ? 'Not supported in this browser (on iPhone, Add to Home Screen first).'
+                    : !pushState.serverEnabled
+                      ? 'Waiting for VAPID keys on the server (run `npm --prefix server run vapid`).'
+                      : pushState.subscribed
+                        ? 'Enabled — you’ll get notified even when the tab is closed.'
+                        : 'Get a quiet ping when a friend’s letter lands.'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {pushState.supported && pushState.serverEnabled && !pushState.subscribed && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleEnablePush()} disabled={pushBusy}>
+                    {pushBusy ? 'Enabling...' : 'Enable'}
+                  </button>
+                )}
+                {pushState.subscribed && (
+                  <>
+                    <button type="button" className="btn btn-sky btn-sm" onClick={() => void handleTestPush()} disabled={pushBusy}>
+                      Test
+                    </button>
+                    <button type="button" className="btn btn-paper btn-sm" onClick={() => void handleDisablePush()} disabled={pushBusy}>
+                      Turn off
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </section>
+
           {/* Sky & Lamplight Theme */}
           <section className="panel">
             <h2 className="label-heading">Sky & Theme</h2>
@@ -154,25 +268,45 @@ export default function SettingsPage() {
             </div>
           </section>
 
-          {/* Preferences */}
+          {/* Sound Effects & Font */}
           <section className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h2 className="label-heading">Comfort & Sound</h2>
+            <h2 className="label-heading">Sounds & Reading Comfort</h2>
 
             <div className="toggle-row">
               <div>
-                <strong>8-bit sounds</strong>
-                <div className="person-sub">Short cues for send, arrive, and open.</div>
+                <strong>8-bit carrier sounds</strong>
+                <div className="person-sub">Distinct cues for send, arrive, open, and stamps.</div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button type="button" className="btn btn-paper btn-sm" onClick={() => playArrive(true)}>
-                  Test
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${user.soundEnabled ? 'btn-grass' : 'btn-paper'}`}
-                  onClick={() => void updateSettings({ soundEnabled: !user.soundEnabled })}
-                >
-                  {user.soundEnabled ? 'On' : 'Muted'}
+              <button
+                type="button"
+                className={`btn btn-sm ${user.soundEnabled ? 'btn-grass' : 'btn-paper'}`}
+                onClick={() => void updateSettings({ soundEnabled: !user.soundEnabled })}
+              >
+                {user.soundEnabled ? 'On' : 'Muted'}
+              </button>
+            </div>
+
+            <div className="soundboard">
+              {(['superfast', 'letter', 'pigeon'] as CarrierId[]).map((cid) => (
+                <div key={cid} className="sound-row">
+                  <strong style={{ minWidth: 92, textTransform: 'capitalize' }}>{cid}</strong>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-paper btn-sm" onClick={() => playSend(cid, true)}>
+                      Send
+                    </button>
+                    <button type="button" className="btn btn-paper btn-sm" onClick={() => playArrive(true, cid)}>
+                      Arrive
+                    </button>
+                    <button type="button" className="btn btn-paper btn-sm" onClick={() => playOpen(cid, true)}>
+                      Open
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <div className="sound-row">
+                <strong style={{ minWidth: 92 }}>Reaction</strong>
+                <button type="button" className="btn btn-paper btn-sm" onClick={() => playStamp(true)}>
+                  Stamp
                 </button>
               </div>
             </div>
@@ -256,8 +390,6 @@ export default function SettingsPage() {
               </div>
             )}
           </section>
-
-          <p className="privacy-note" style={{ marginTop: 0 }}>{GAME_CONFIG.privacyNotice}</p>
         </div>
       </main>
     </>

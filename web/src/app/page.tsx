@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { GAME_CONFIG } from '@/lib/config';
+import { generateAndWrapKeyBundle, isWebCryptoAvailable, unwrapPrivateKey } from '@/lib/crypto';
 import { useApp } from '@/context/AppContext';
 import type { MeUser } from '@/lib/types';
 import { AvatarSprite, PixelImage, SpriteSheet } from '@/components/Sprite';
@@ -54,13 +55,59 @@ function GateInner() {
           method: 'POST',
           body: JSON.stringify({ username, password }),
         });
-        await setSession(res.user, res.token);
+        let privJwk: JsonWebKey | null = null;
+        if (isWebCryptoAvailable()) {
+          if (res.user.hasKeys && res.user.encryptedPrivateKey && res.user.keySalt && res.user.keyIv) {
+            try {
+              privJwk = await unwrapPrivateKey(
+                password,
+                res.user.encryptedPrivateKey,
+                res.user.keySalt,
+                res.user.keyIv
+              );
+            } catch {
+              privJwk = null;
+            }
+          } else {
+            // Upgrade pre-E2EE account automatically on login!
+            try {
+              const bundle = await generateAndWrapKeyBundle(password);
+              await apiFetch('/api/auth/keys', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${res.token}` },
+                body: JSON.stringify({
+                  password,
+                  publicKey: bundle.publicKey,
+                  encryptedPrivateKey: bundle.encryptedPrivateKey,
+                  keySalt: bundle.keySalt,
+                  keyIv: bundle.keyIv,
+                }),
+              });
+              privJwk = bundle.privateKeyJwk;
+            } catch {
+              privJwk = null;
+            }
+          }
+        }
+        await setSession(res.user, res.token, privJwk);
       } else {
+        let keyFields: Record<string, string> = {};
+        let privJwk: JsonWebKey | null = null;
+        if (isWebCryptoAvailable()) {
+          const bundle = await generateAndWrapKeyBundle(password);
+          keyFields = {
+            publicKey: bundle.publicKey,
+            encryptedPrivateKey: bundle.encryptedPrivateKey,
+            keySalt: bundle.keySalt,
+            keyIv: bundle.keyIv,
+          };
+          privJwk = bundle.privateKeyJwk;
+        }
         const res = await apiFetch<{ user: MeUser; token: string }>('/api/auth/signup', {
           method: 'POST',
-          body: JSON.stringify({ inviteCode, username, password, avatar }),
+          body: JSON.stringify({ inviteCode, username, password, avatar, ...keyFields }),
         });
-        await setSession(res.user, res.token);
+        await setSession(res.user, res.token, privJwk);
       }
       router.push('/village');
     } catch (err) {
@@ -235,8 +282,6 @@ function GateInner() {
             {submitting ? 'Opening gate...' : mode === 'login' ? 'Enter the village' : 'Claim invite & join'}
           </button>
         </form>
-
-        <p className="privacy-note">{GAME_CONFIG.privacyNotice}</p>
       </section>
     </main>
   );

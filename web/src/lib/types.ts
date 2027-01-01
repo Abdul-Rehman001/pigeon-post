@@ -5,12 +5,17 @@ export interface PublicUser {
   username: string;
   avatar: string;
   friendCode: string;
+  publicKey?: string | null;
 }
 
 export interface MeUser extends PublicUser {
   soundEnabled: boolean;
   readableFont: boolean;
   themeMode: ThemeMode;
+  encryptedPrivateKey?: string | null;
+  keySalt?: string | null;
+  keyIv?: string | null;
+  hasKeys?: boolean;
   createdAt: string;
 }
 
@@ -52,6 +57,8 @@ export interface FullMessage {
   from: PublicUser | null;
   to: PublicUser | null;
   body: string;
+  encrypted?: boolean;
+  iv?: string | null;
   carrier: CarrierId;
   travelSeconds?: number;
   sentAt: string;
@@ -64,6 +71,23 @@ export interface FullMessage {
 export interface KeepsakeItem extends FullMessage {
   direction: 'received' | 'sent';
   delivered: boolean;
+}
+
+export interface ThreadMessage {
+  id: string;
+  direction: 'sent' | 'received';
+  body: string | null;
+  encrypted?: boolean;
+  iv?: string | null;
+  carrier: CarrierId;
+  travelSeconds?: number;
+  sentAt: string;
+  deliverAt: string;
+  openedAt: string | null;
+  arrived: boolean;
+  sealed: boolean;
+  stamp?: string | null;
+  stampedAt?: string | null;
 }
 
 export interface InviteItem {

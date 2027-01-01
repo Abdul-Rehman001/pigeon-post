@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { fetchAndCache, getCached } from '@/lib/cache';
 import { CARRIER_BY_ID } from '@/lib/config';
 import { useApp } from '@/context/AppContext';
 import { formatDuration, formatShortTime } from '@/lib/time';
@@ -14,8 +15,9 @@ import { AvatarSprite, PixelImage, SpriteSheet } from '@/components/Sprite';
 export default function JourneyPage() {
   const { user, loading, clockOffsetMs, socketVersion } = useApp();
   const router = useRouter();
-  const [incoming, setIncoming] = useState<JourneyIncomingItem[]>([]);
-  const [outgoing, setOutgoing] = useState<JourneyOutgoingItem[]>([]);
+  const cached = getCached<{ incoming: JourneyIncomingItem[]; outgoing: JourneyOutgoingItem[] }>('journey');
+  const [incoming, setIncoming] = useState<JourneyIncomingItem[]>(cached?.incoming || []);
+  const [outgoing, setOutgoing] = useState<JourneyOutgoingItem[]>(cached?.outgoing || []);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -25,14 +27,13 @@ export default function JourneyPage() {
   const loadJourney = useCallback(async () => {
     if (!user) return;
     try {
-      const data = await apiFetch<{
-        incoming: JourneyIncomingItem[];
-        outgoing: JourneyOutgoingItem[];
-      }>('/api/messages/journey');
+      const data = await fetchAndCache('journey', () =>
+        apiFetch<{ incoming: JourneyIncomingItem[]; outgoing: JourneyOutgoingItem[] }>('/api/messages/journey')
+      );
       setIncoming(data.incoming);
       setOutgoing(data.outgoing);
     } catch {
-      // ignore transient error
+      // keep cached data
     }
   }, [user]);
 
@@ -40,10 +41,14 @@ export default function JourneyPage() {
     void loadJourney();
   }, [loadJourney, socketVersion]);
 
+  const hasActiveTransit =
+    outgoing.length > 0 || incoming.some((m) => !m.arrived);
+
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 500);
+    if (!hasActiveTransit) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [hasActiveTransit]);
 
   if (loading || !user) return null;
 
